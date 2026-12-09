@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-09 — Widget 2026.12.09-elia.36
+
+- `AVATAR3D_ELIA_PRESENTATION_ENABLED=false` desliga a apresentação da ELIA;
+  `true` ativa e valor vazio mantém o padrão salvo.
+- A nova build WebGL anuncia o controle no manifesto. Builds antigas continuam
+  reproduzindo e não recebem o comando. Asuna e LIA não mudam.
+- Validado em Edge/WebGL: início a 30 FPS com o modo desligado e 45 FPS com o
+  modo ligado e velocidade configurada em 1,5×.
+
 ## 2026-10-08 — Widget 2026.10.08-elia.29
 
 - Nova capacidade `presentation-playlist`: prepara uma sequência longa a partir

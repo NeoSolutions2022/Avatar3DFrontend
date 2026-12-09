@@ -13,6 +13,15 @@ def _as_bool(value: str) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _optional_bool(value: str) -> bool | None:
+    value = value.strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    return None
+
+
 def _elia_playback_speed(value: str) -> float | None:
     """Optional widget override; the current ELIA runtime accepts0.5..1.5."""
     return _bounded_optional_float(value, 0.5, 1.5)
@@ -78,6 +87,9 @@ class Settings:
     )
     elia_presentation_freedom: float | None = _elia_presentation_freedom(
         os.getenv("AVATAR3D_ELIA_PRESENTATION_FREEDOM", "")
+    )
+    elia_presentation_enabled: bool | None = _optional_bool(
+        os.getenv("AVATAR3D_ELIA_PRESENTATION_ENABLED", "")
     )
 
 

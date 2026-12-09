@@ -26,7 +26,8 @@ test('absent override keeps Unity saved value; other avatars and missing instanc
 });
 test('older or incompatible builds skip freedom and emit diagnostic, while supported speed still works',()=>{
  const h=harness();for(const manifest of [{},null,{presentationFreedom:{min:0,max:2}},{presentationFreedom:{min:'0',max:'1'}}])assert.equal(h.apply(manifest),false);
- const old=JSON.parse(fs.readFileSync(path.join(__dirname,'../webgl/elia/manifest.json'),'utf8'));
+ // Historic .34 contract, not the mutable manifest for the currently bundled build.
+ const old={presentationPlaybackSpeed:{min:.5,max:1.5}};
  assert.equal(old.presentationFreedom,undefined);assert.equal(h.apply(old),false);assert.equal(h.commands.length,0);
  assert.equal(h.statuses[0][0],'presentation_freedom_unsupported');assert.equal(h.speed(old),true);assert.equal(h.commands[0][1],'SetEliaLecturePlaybackSpeed');
 });

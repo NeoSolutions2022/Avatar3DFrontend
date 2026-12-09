@@ -68,6 +68,23 @@ automaticamente ao editar esses arquivos locais.
 
 ### Liberdade visual da ELIA no Evento Ultra
 
+Para **desligar** o modo apresentação, use `AVATAR3D_ELIA_PRESENTATION_ENABLED=false`
+no ambiente do serviço do widget. `true` ativa o modo; vazio preserva o perfil
+salvo na cena. O modo desligado volta ao retarget da ELIA sem a camada de
+apresentação e sem o multiplicador de velocidade dessa camada. Isso não troca
+de avatar nem desliga os filtros normais do retarget.
+
+O comando exige uma build WebGL cujo manifesto declare `presentationToggleVersion: 1`.
+Em builds antigas ele é ignorado, com status `presentation_toggle_unsupported`.
+Atualize backend/widget e use uma build compatível; a partir daí basta mudar o
+ambiente, reiniciar/reimplantar o serviço e recarregar o widget. Não é necessário
+recompilar o Unity a cada troca. `FREEDOM=0` não equivale a `ENABLED=false`.
+
+Para instalar, publique a pasta ELIA da build compatível inteira, com
+`manifest.json`, `Build/` e `StreamingAssets/`, junto deste backend/widget.
+Antes da troca, guarde a pasta `webgl/elia` anterior para rollback. Não edite
+apenas o manifesto antigo: ele não adiciona o comando ao binário.
+
 Controle independente da velocidade, para relaxar moderadamente os trilhos dos
 bracos/maos, o orcamento do punho e a articulacao dos dedos:
 

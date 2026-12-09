@@ -40,6 +40,9 @@ const state = {
   eliaPresentationFreedom: null,
   effectiveEliaPresentationFreedom: null,
   canSetEliaPresentationFreedom: false,
+  eliaPresentationEnabled: null,
+  appliedEliaPresentationEnabled: null,
+  canSetEliaPresentationEnabled: false,
   playbackContext: null,
   poseFiles: new Map(),
   poseFileTasks: new Map(),
@@ -219,6 +222,24 @@ function applyEliaPresentationFreedom(manifest) {
   return true;
 }
 
+function applyEliaPresentationEnabled(manifest) {
+  state.canSetEliaPresentationEnabled = state.avatar === "elia" && manifest?.presentationToggleVersion === 1;
+  state.appliedEliaPresentationEnabled = null;
+  const enabled = state.eliaPresentationEnabled;
+  if (!state.unity || state.avatar !== "elia" || typeof enabled !== "boolean") return false;
+  if (!state.canSetEliaPresentationEnabled) {
+    emitStatus("presentation_toggle_unsupported", { requestedPresentationEnabled: enabled });
+    return false;
+  }
+  sendUnity("SetEliaLectureEnabledFromWidget", enabled ? "true" : "false");
+  state.appliedEliaPresentationEnabled = enabled;
+  if (!enabled) {
+    state.effectiveEliaPlaybackSpeed = null;
+    state.effectiveEliaPresentationFreedom = null;
+  }
+  return true;
+}
+
 function runtimeAssetUrl(value, runtimeBase, manifest) {
   const url = new URL(value, runtimeBase);
   url.searchParams.set("build", manifest.builtAtUtc || "20261030-elia35");
@@ -284,6 +305,8 @@ async function unloadRuntime() {
   state.effectiveEliaPlaybackSpeed = null;
   state.canSetEliaPresentationFreedom = false;
   state.effectiveEliaPresentationFreedom = null;
+  state.canSetEliaPresentationEnabled = false;
+  state.appliedEliaPresentationEnabled = null;
 }
 
 async function initializeAvatar(avatarId, resumePose = state.activePose) {
@@ -341,7 +364,7 @@ async function initializeAvatar(avatarId, resumePose = state.activePose) {
       streamingAssetsUrl: new URL("StreamingAssets", runtimeBase).href,
       companyName: "NeoTalk",
       productName: `NeoTalk ${avatar.name}`,
-      productVersion: "2026.10.30-elia.35",
+      productVersion: "2026.12.09-elia.36",
       matchWebGLToCanvasSize: true,
       devicePixelRatio: Math.min(window.devicePixelRatio || 1, avatarId === "asuna" ? 2 : 2.25),
     },
@@ -356,6 +379,7 @@ async function initializeAvatar(avatarId, resumePose = state.activePose) {
   state.unity = instance;
   applyEliaPlaybackSpeed(manifest);
   applyEliaPresentationFreedom(manifest);
+  applyEliaPresentationEnabled(manifest);
   elements.appVersion.title = `${avatar.name} WebGL ${manifest.builtAtUtc || "sem data"}`;
   sendUnity("SetBackgroundColor", state.background);
   sendUnity("SetCameraZoom", state.zoom.toFixed(2));
@@ -378,11 +402,12 @@ async function initializeAvatar(avatarId, resumePose = state.activePose) {
   }
   emitStatus("ready");
   postToParent("neotalk:ready", {
-    version: "2026.10.30-elia.35",
+    version: "2026.12.09-elia.36",
     avatars: [...supportedAvatars],
     capabilities: ["sign", "replay", "shared-pose", "prefetch", "prefetch-pose", "presentation-playlist", "avatar", "zoom", "loop", "background", "playback", ...(state.nativePlayback ? ["native-playback-progress"] : []), ...(state.canSetEliaPlaybackSpeed ? ["presentation-playback-speed"] : []), ...(state.canSetEliaPresentationFreedom ? ["presentation-freedom"] : [])],
     presentationPlaybackSpeed: state.effectiveEliaPlaybackSpeed,
     presentationFreedom: state.effectiveEliaPresentationFreedom,
+    presentationEnabled: state.appliedEliaPresentationEnabled,
   });
 
   if (resumePose) await loadPose(resumePose);
@@ -844,6 +869,7 @@ async function bootstrap() {
     state.allowedOrigins = Array.isArray(config.allowed_origins) ? config.allowed_origins : [];
     state.eliaPlaybackSpeed = normalizeEliaPlaybackSpeed(config.elia_playback_speed);
     state.eliaPresentationFreedom = normalizeEliaPresentationFreedom(config.elia_presentation_freedom);
+    state.eliaPresentationEnabled = typeof config.elia_presentation_enabled === "boolean" ? config.elia_presentation_enabled : null;
     const referrerOrigin = normalizeOrigin(document.referrer);
     if (originAllowed(referrerOrigin)) state.trustedParentOrigin = referrerOrigin;
 

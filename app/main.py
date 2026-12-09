@@ -171,7 +171,7 @@ def health() -> dict:
     return {
         "status": "ok",
         "api_version": "2.1.0",
-        "app_version": "2026.10.30-elia.35",
+        "app_version": "2026.12.09-elia.36",
         "pose_pipeline": "original-payload-pass-through",
         "webgl_ready": webgl_ready,
         "avatars": ready_avatars,
@@ -190,8 +190,9 @@ def widget_config() -> JSONResponse:
             "elia_playback_speed": settings.elia_playback_speed,
             "elia_playback_speed_limits": {"min": 0.5, "max": 1.5},
             "elia_presentation_freedom": settings.elia_presentation_freedom,
+            "elia_presentation_enabled": settings.elia_presentation_enabled,
             "elia_presentation_freedom_limits": {"min": 0.0, "max": 1.0},
-            "app_version": "2026.10.30-elia.35",
+            "app_version": "2026.12.09-elia.36",
         },
         headers={"Cache-Control": "no-store"},
     )
