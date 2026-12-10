@@ -60,6 +60,7 @@ const state = {
   videoExportBusy: false,
   videoExportPlayback: null,
   videoExportCapable: false,
+  videoExportExactCapable: false,
 };
 if (!state.zoom) state.zoom = defaults[state.avatar];
 
@@ -424,10 +425,11 @@ async function initializeAvatar(avatarId, resumePose = state.activePose) {
   emitStatus("ready");
   state.videoExportCapable = videoExportMode && state.nativePlayback
     && state.canSetEliaPresentationEnabled && typeof createImageBitmap === "function";
+  state.videoExportExactCapable = state.videoExportCapable && manifest.supportsVideoExportFrameMode === true;
   postToParent("neotalk:ready", {
     version: "2026.12.09-elia.36",
     avatars: [...supportedAvatars],
-    capabilities: ["sign", "replay", "shared-pose", "prefetch", "prefetch-pose", "presentation-playlist", "avatar", "zoom", "loop", "background", "playback", ...(state.nativePlayback ? ["native-playback-progress"] : []), ...(state.canSetEliaPlaybackSpeed ? ["presentation-playback-speed"] : []), ...(state.canSetEliaPresentationFreedom ? ["presentation-freedom"] : []), ...(state.videoExportCapable ? ["video-export-v1"] : [])],
+    capabilities: ["sign", "replay", "shared-pose", "prefetch", "prefetch-pose", "presentation-playlist", "avatar", "zoom", "loop", "background", "playback", ...(state.nativePlayback ? ["native-playback-progress"] : []), ...(state.canSetEliaPlaybackSpeed ? ["presentation-playback-speed"] : []), ...(state.canSetEliaPresentationFreedom ? ["presentation-freedom"] : []), ...(state.videoExportCapable ? ["video-export-v1"] : []), ...(state.videoExportExactCapable ? ["video-export-exact-v1"] : [])],
     presentationPlaybackSpeed: state.effectiveEliaPlaybackSpeed,
     presentationFreedom: state.effectiveEliaPresentationFreedom,
     presentationEnabled: state.appliedEliaPresentationEnabled,
@@ -546,6 +548,10 @@ window.addEventListener("avatar3d-playback", (event) => {
   if (!state.nativePlayback) return;
   const context = state.playbackContext;
   if (!context || detail.playbackId !== context.loadId || context.finished) return;
+  if (["export-frame-mode", "export-frame"].includes(detail.status)) {
+    if (context.videoExportId && state.videoExportExactCapable) observeVideoExportFrame(context, detail);
+    return;
+  }
   if (!["preparing", "started", "progress", "finished"].includes(detail.status)) return;
   if (!Number.isInteger(detail.frame) || !Number.isInteger(detail.frameCount)
       || detail.frame < 0 || detail.frameCount < 1 || detail.frame >= detail.frameCount) return;
@@ -867,14 +873,14 @@ function videoExportControllerAllowed(event) {
     && (!state.videoExportOrigin || state.videoExportOrigin === event.origin);
 }
 
-function waitForVideoExportFrame(playback, phase, timeoutMs) {
+function waitForVideoExportFrame(playback, phase, timeoutMs, index) {
   return new Promise((resolve, reject) => {
     const timer = window.setTimeout(() => {
       playback.pending = null;
-      reject(new Error("O avatar não confirmou o primeiro frame da exportação."));
+      reject(new Error("O avatar não confirmou o quadro solicitado pela exportação."));
     }, timeoutMs);
     playback.pending = {
-      phase, timer, resolve,
+      phase, timer, resolve, index,
       reject(error) { clearTimeout(timer); reject(error); },
     };
   });
@@ -885,6 +891,9 @@ function observeVideoExportFrame(context, detail) {
   if (!playback || playback.id !== context.videoExportId) return false;
   if (detail.status === "preparing") return true;
   const pending = playback.pending;
+  if (pending?.phase === "exact-mode" && detail.status !== "export-frame-mode") return false;
+  if (pending?.phase === "exact-frame" && (detail.status !== "export-frame" || detail.frame !== pending.index)) return false;
+  if ((!pending || !pending.phase.startsWith("exact-")) && detail.status.startsWith("export-")) return false;
   if (detail.frameCount > maxExportPoseFrames
       || (playback.expectedFrameCount !== undefined && detail.frameCount !== playback.expectedFrameCount)
       || Math.abs(detail.fps - playback.fps) > 0.01 || !Number.isFinite(detail.fps)) {
@@ -964,7 +973,7 @@ async function videoExportCommand(message) {
           || !Number.isInteger(fps) || fps < 15 || fps > 60
           || (frameCount !== undefined && (!Number.isInteger(frameCount) || frameCount < 2 || frameCount > maxExportPoseFrames))
           || !/^\s*# Frame: .*? - Body Keypoints\r?\n/.test(new TextDecoder().decode(buffer.slice(0, 512)))) {
-        throw new Error("A pose de exportação é inválida ou excede o limite de 128 MiB.");
+        throw new Error("A pose de exportação é inválida ou excede o limite de 16 MiB.");
       }
       const blob = new Blob([buffer], { type: "text/plain;charset=utf-8" });
       const blobUrl = URL.createObjectURL(blob);
@@ -995,7 +1004,7 @@ async function videoExportCommand(message) {
     case "neotalk:export-play": {
       const playback = state.videoExportPlayback;
       const context = state.playbackContext;
-      if (!playback?.ready || playback.invalid || context?.videoExportId !== playback.id) {
+      if (!playback?.ready || playback.invalid || playback.exact || context?.videoExportId !== playback.id) {
         throw new Error("A pose de exportação ainda não está pronta.");
       }
       const drawn = waitForVideoExportFrame(playback, "play", 10000);
@@ -1003,6 +1012,29 @@ async function videoExportCommand(message) {
       sendUnity("SetPlaybackId", context.loadId);
       sendUnity("PlayFromStart");
       return await drawn;
+    }
+    case "neotalk:export-enable-exact": {
+      const playback = state.videoExportPlayback;
+      if (!state.videoExportExactCapable || !playback?.ready || playback.invalid || playback.exact) {
+        throw new Error("Esta versão da Lia não permite captura quadro a quadro.");
+      }
+      const ready = waitForVideoExportFrame(playback, "exact-mode", 5000);
+      sendUnity("EnableVideoExportFrameMode");
+      const info = await ready;
+      playback.exact = true;
+      playback.nextFrame = 0;
+      return info;
+    }
+    case "neotalk:export-exact-frame": {
+      const playback = state.videoExportPlayback, index = message.frame;
+      if (!playback?.exact || !Number.isInteger(index) || index !== playback.nextFrame || index >= playback.last.frameCount) {
+        throw new Error("O quadro solicitado não corresponde à sequência de exportação.");
+      }
+      const ready = waitForVideoExportFrame(playback, "exact-frame", 5000, index);
+      sendUnity("RenderVideoExportFrame", String(index));
+      const info = await ready;
+      playback.nextFrame++;
+      return { ...info, bitmap: await createImageBitmap(elements.canvas) };
     }
     case "neotalk:export-pause":
       sendUnity("PausePlayback");

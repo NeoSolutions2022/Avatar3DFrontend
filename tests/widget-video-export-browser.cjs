@@ -66,7 +66,7 @@ const widget = createServer((req, res) => {
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(parentOrigin);
-    const result = await page.evaluate(async ({ widgetOrigin, longFrames }) => {
+    const result = await page.evaluate(async ({ widgetOrigin, longFrames, finishLong }) => {
       const widget = document.querySelector("iframe");
       const ready = new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error("Sem ready do WebGL")), 120_000);
@@ -117,14 +117,15 @@ const widget = createServer((req, res) => {
       };
       const parked = await readPixels();
       const started = await call("play");
-      const until = performance.now() + (longFrames ? 2500 : 10000);
+      const until = performance.now() + (finishLong ? longFrames / 24 * 1000 + 12000 : longFrames ? 2500 : 10000);
       let finished;
       do {
         await new Promise(r => setTimeout(r, 160));
         finished = await readPixels();
       } while (!finished.finished && performance.now() < until);
       return { capabilities, bytes, words: pose.words, detached, loaded, parked, started, finished, loadMs };
-    }, { widgetOrigin, longFrames: Number(process.env.VIDEO_EXPORT_LONG_FRAMES) || 0 });
+    }, { widgetOrigin, longFrames: Number(process.env.VIDEO_EXPORT_LONG_FRAMES) || 0,
+      finishLong: process.env.VIDEO_EXPORT_ASSERT_LAST === "1" });
     assert.ok(result.capabilities.includes("video-export-v1"));
     assert.equal(result.bytes, source.length);
     assert.equal(result.detached, 0);
@@ -135,9 +136,9 @@ const widget = createServer((req, res) => {
     assert.equal(result.parked.width, 512);
     assert.equal(result.parked.height, 512);
     assert.ok(result.parked.bright > 1000, "First real frame should contain visible avatar pixels");
-    if (!longFrames) {
+    if (!longFrames || process.env.VIDEO_EXPORT_ASSERT_LAST === "1") {
       assert.ok(result.finished.finished);
-      assert.equal(result.finished.frame, sourceFrames - 1);
+      assert.equal(result.finished.frame, (longFrames || sourceFrames) - 1);
     } else assert.ok(result.finished.frame > 10);
     assert.notEqual(result.parked.hash, result.finished.hash);
     assert.deepEqual(errors, []);
