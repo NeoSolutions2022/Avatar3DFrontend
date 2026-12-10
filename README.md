@@ -80,6 +80,7 @@ compose.yaml         servico e volume persistente
 | `AVATAR3D_HTTP_PORT` | `8080` | Porta publicada pelo Docker |
 | `AVATAR3D_CORS_ORIGINS` | `*` | Origens permitidas, separadas por virgula |
 | `AVATAR3D_WIDGET_ORIGINS` | valor de `AVATAR3D_CORS_ORIGINS` | Sites que podem incorporar e controlar `/widget` |
+| `AVATAR3D_EXPORT_ORIGINS` | `https://plataforma.neotalk.app` | Origens explícitas autorizadas a pedir buffers e quadros no widget de exportação; não aceita `*`. |
 | `AVATAR3D_API_KEY` | vazio | Protege os endpoints de escrita |
 | `AVATAR3D_MAX_POSE_BYTES` | `20971520` | Limite do upload |
 | `AVATAR3D_MAX_POSE_FRAMES` | `10000` | Limite de frames |
