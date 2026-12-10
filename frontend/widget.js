@@ -1,4 +1,10 @@
 const params = new URLSearchParams(window.location.search);
+const videoExportMode = params.get("export") === "1";
+const maxExportClipBytes = 20 * 1024 * 1024;
+// Do not allow a single long pose to overflow the current WebGL runtime.
+const maxExportPoseBytes = 16 * 1024 * 1024;
+const maxExportPoseFrames = 3600;
+const exportCanvasSize = 512;
 const supportedAvatars = new Set(["asuna", "lia", "elia"]);
 const initialAvatar = String(params.get("avatar") || "").trim().toLowerCase();
 const defaults = { asuna: 1, lia: 1.28, elia: 1.28 };
@@ -16,9 +22,9 @@ const initialControllerWindow = window.parent;
 const state = {
   allowedOrigins: [],
   trustedParentOrigin: null,
-  avatar: supportedAvatars.has(initialAvatar) ? initialAvatar : "lia",
+  avatar: videoExportMode ? "elia" : (supportedAvatars.has(initialAvatar) ? initialAvatar : "lia"),
   background: validColor(params.get("background")) || "#ffffff",
-  loop: params.get("loop") !== "0" && params.get("loop") !== "false",
+  loop: !videoExportMode && params.get("loop") !== "0" && params.get("loop") !== "false",
   zoom: clampZoom(Number(params.get("zoom")) || 0),
   runtimeObject: "Pose skeleton Preview",
   unity: null,
@@ -49,6 +55,11 @@ const state = {
   poseFileBytes: 0,
   presentation: null,
   presentationGeneration: 0,
+  videoExportOrigins: [],
+  videoExportOrigin: null,
+  videoExportBusy: false,
+  videoExportPlayback: null,
+  videoExportCapable: false,
 };
 if (!state.zoom) state.zoom = defaults[state.avatar];
 
@@ -355,6 +366,10 @@ async function initializeAvatar(avatarId, resumePose = state.activePose) {
     script.onerror = () => reject(new Error("Falha ao carregar o motor 3D."));
   });
 
+  if (videoExportMode) {
+    elements.canvas.width = exportCanvasSize;
+    elements.canvas.height = exportCanvasSize;
+  }
   const instance = await createUnityInstance(
     elements.canvas,
     {
@@ -365,8 +380,9 @@ async function initializeAvatar(avatarId, resumePose = state.activePose) {
       companyName: "NeoTalk",
       productName: `NeoTalk ${avatar.name}`,
       productVersion: "2026.12.09-elia.36",
-      matchWebGLToCanvasSize: true,
-      devicePixelRatio: Math.min(window.devicePixelRatio || 1, avatarId === "asuna" ? 2 : 2.25),
+      matchWebGLToCanvasSize: !videoExportMode,
+      devicePixelRatio: videoExportMode ? 1 : Math.min(window.devicePixelRatio || 1, avatarId === "asuna" ? 2 : 2.25),
+      ...(videoExportMode ? { webglContextAttributes: { preserveDrawingBuffer: true, powerPreference: 2 } } : {}),
     },
     (value) => { elements.progress.style.width = `${Math.round(value * 100)}%`; },
   );
@@ -377,6 +393,11 @@ async function initializeAvatar(avatarId, resumePose = state.activePose) {
   }
 
   state.unity = instance;
+  if (videoExportMode) {
+    // A timed export already has its speed baked into the source frames.
+    state.eliaPlaybackSpeed = 1;
+    state.eliaPresentationEnabled = false;
+  }
   applyEliaPlaybackSpeed(manifest);
   applyEliaPresentationFreedom(manifest);
   applyEliaPresentationEnabled(manifest);
@@ -397,14 +418,16 @@ async function initializeAvatar(avatarId, resumePose = state.activePose) {
   // A preview has no speech command to unlock the native loading cover.
   // Prepare the bundled source, then hold its first actually rendered frame.
   // This is presentation only: never report it as a translated room phrase.
-  if (state.nativePlayback && !resumePose && avatarId === "elia") {
+  if (!videoExportMode && state.nativePlayback && !resumePose && avatarId === "elia") {
     await loadPose({ content_url: new URL("StreamingAssets/frase_hoje_eu_aprender_libras_entao_comunicacao_melhorar.pose", runtimeBase).href, fps: 30 }, { preview: true });
   }
   emitStatus("ready");
+  state.videoExportCapable = videoExportMode && state.nativePlayback
+    && state.canSetEliaPresentationEnabled && typeof createImageBitmap === "function";
   postToParent("neotalk:ready", {
     version: "2026.12.09-elia.36",
     avatars: [...supportedAvatars],
-    capabilities: ["sign", "replay", "shared-pose", "prefetch", "prefetch-pose", "presentation-playlist", "avatar", "zoom", "loop", "background", "playback", ...(state.nativePlayback ? ["native-playback-progress"] : []), ...(state.canSetEliaPlaybackSpeed ? ["presentation-playback-speed"] : []), ...(state.canSetEliaPresentationFreedom ? ["presentation-freedom"] : [])],
+    capabilities: ["sign", "replay", "shared-pose", "prefetch", "prefetch-pose", "presentation-playlist", "avatar", "zoom", "loop", "background", "playback", ...(state.nativePlayback ? ["native-playback-progress"] : []), ...(state.canSetEliaPlaybackSpeed ? ["presentation-playback-speed"] : []), ...(state.canSetEliaPresentationFreedom ? ["presentation-freedom"] : []), ...(state.videoExportCapable ? ["video-export-v1"] : [])],
     presentationPlaybackSpeed: state.effectiveEliaPlaybackSpeed,
     presentationFreedom: state.effectiveEliaPresentationFreedom,
     presentationEnabled: state.appliedEliaPresentationEnabled,
@@ -425,6 +448,7 @@ async function loadPose(pose, options = {}) {
     poseId: new URL(url).pathname.split("/").at(-2) || "unknown",
     preview: options.preview === true,
     presentationId: options.presentationId,
+    videoExportId: options.videoExportId,
   };
   clearError();
   reportPoseStage("pose_available", context);
@@ -455,7 +479,7 @@ async function loadPose(pose, options = {}) {
     state.pendingPoseLoad = null;
   }
 
-  const attempts = context.presentationId ? 1 : maxPoseLoadAttempts;
+  const attempts = context.presentationId || context.videoExportId ? 1 : maxPoseLoadAttempts;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     const startedAt = typeof performance !== "undefined" ? performance.now() : 0;
     const startedAtWall = Date.now();
@@ -467,7 +491,7 @@ async function loadPose(pose, options = {}) {
           const error = new Error("O avatar não confirmou o carregamento da pose.");
           error.code = "pose_ack_timeout";
           reject(error);
-        }, context.presentationId ? 300000 : poseAckTimeoutMs);
+        }, context.presentationId || context.videoExportId ? 300000 : poseAckTimeoutMs);
         state.pendingPoseLoad = { resolve, reject, timeout, loadId: context.loadId, attempt, url };
         sendUnity("LoadPoseUrl", state.poseFiles?.get(url)?.url || url);
       });
@@ -527,6 +551,7 @@ window.addEventListener("avatar3d-playback", (event) => {
       || detail.frame < 0 || detail.frameCount < 1 || detail.frame >= detail.frameCount) return;
   if (detail.status === "finished" && detail.frame !== detail.frameCount - 1) return;
   if (detail.status === "started" || detail.status === "progress" || detail.status === "finished") elements.loader.classList.add("hidden");
+  if (context.videoExportId && !observeVideoExportFrame(context, detail)) return;
   if (context.presentationId) {
     const presentation = state.presentation;
     if (!presentation || presentation.id !== context.presentationId) return;
@@ -835,10 +860,196 @@ function controllerSourceAllowed(source) {
   }
 }
 
+function videoExportControllerAllowed(event) {
+  return videoExportMode && window.parent !== window && event.source === initialControllerWindow
+    && normalizeOrigin(event.origin) === event.origin && originAllowed(event.origin)
+    && state.videoExportOrigins.includes(event.origin)
+    && (!state.videoExportOrigin || state.videoExportOrigin === event.origin);
+}
+
+function waitForVideoExportFrame(playback, phase, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      playback.pending = null;
+      reject(new Error("O avatar não confirmou o primeiro frame da exportação."));
+    }, timeoutMs);
+    playback.pending = {
+      phase, timer, resolve,
+      reject(error) { clearTimeout(timer); reject(error); },
+    };
+  });
+}
+
+function observeVideoExportFrame(context, detail) {
+  const playback = state.videoExportPlayback;
+  if (!playback || playback.id !== context.videoExportId) return false;
+  if (detail.status === "preparing") return true;
+  const pending = playback.pending;
+  if (detail.frameCount > maxExportPoseFrames
+      || (playback.expectedFrameCount !== undefined && detail.frameCount !== playback.expectedFrameCount)
+      || Math.abs(detail.fps - playback.fps) > 0.01 || !Number.isFinite(detail.fps)) {
+    sendUnity("PausePlayback");
+    playback.invalid = true;
+    playback.pending = null;
+    pending?.reject(new Error("A duração ou quantidade de quadros da pose não confere."));
+    return false;
+  }
+  playback.last = {
+    frame: detail.frame, frameCount: detail.frameCount, fps: detail.fps,
+    finished: detail.status === "finished",
+  };
+  if (!pending) return true;
+  playback.pending = null;
+  clearTimeout(pending.timer);
+  if (pending.phase === "load") {
+    sendUnity("PausePlayback");
+    playback.ready = true;
+  }
+  pending.resolve(playback.last);
+  return true;
+}
+
+async function readExportClip(response) {
+  if (!response.ok || !response.body) throw new Error("Não foi possível baixar a pose.");
+  if (Number(response.headers.get("Content-Length")) > maxExportClipBytes) {
+    await response.body.cancel();
+    throw new Error("A pose de um trecho excede o limite de 20 MiB.");
+  }
+  let bytes = 0;
+  const chunks = [];
+  const reader = response.body.getReader();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxExportClipBytes) {
+        await reader.cancel();
+        throw new Error("A pose de um trecho excede o limite de 20 MiB.");
+      }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  if (!bytes) throw new Error("A pose de um trecho está vazia.");
+  const result = new Uint8Array(bytes);
+  let position = 0;
+  for (const chunk of chunks) { result.set(chunk, position); position += chunk.byteLength; }
+  return result.buffer;
+}
+
+async function videoExportCommand(message) {
+  if (!state.videoExportCapable) throw new Error("Este WebGL não permite exportação de vídeo.");
+  switch (message.type) {
+    case "neotalk:export-fetch-pose": {
+      const phrase = typeof message.phrase === "string" ? message.phrase.replace(/\s+/g, " ").trim() : "";
+      if (!phrase || phrase.length > 500) throw new Error("Informe uma frase de até 500 caracteres.");
+      const result = state.poseCache.get(phraseKey(phrase)) ?? await fetchSignPose(phrase, () => true, true);
+      const url = new URL(resolvePoseUrl(result?.pose?.content_url));
+      if (!/^\/api\/v1\/poses\/[\w-]+\/content$/.test(url.pathname) || url.search || url.hash) {
+        throw new Error("URL de pose inválida para exportação.");
+      }
+      const fps = result.pose.fps, frameCount = result.pose.frame_count;
+      if (typeof fps !== "number" || fps < 1 || fps > 120 || !Number.isFinite(fps)
+          || !Number.isInteger(frameCount) || frameCount < 1 || frameCount > maxExportPoseFrames) {
+        throw new Error("Metadados de pose inválidos para exportação.");
+      }
+      const response = await fetch(url, { signal: AbortSignal.timeout(30000), redirect: "error" });
+      const buffer = await readExportClip(response);
+      return { buffer, fps, frameCount, words: result.words };
+    }
+    case "neotalk:export-load": {
+      if (state.videoExportPlayback) throw new Error("Abra uma nova sessão para carregar outra pose.");
+      const { buffer, fps, frameCount } = message;
+      if (!(buffer instanceof ArrayBuffer) || !buffer.byteLength || buffer.byteLength > maxExportPoseBytes
+          || !Number.isInteger(fps) || fps < 15 || fps > 60
+          || (frameCount !== undefined && (!Number.isInteger(frameCount) || frameCount < 2 || frameCount > maxExportPoseFrames))
+          || !/^\s*# Frame: .*? - Body Keypoints\r?\n/.test(new TextDecoder().decode(buffer.slice(0, 512)))) {
+        throw new Error("A pose de exportação é inválida ou excede o limite de 128 MiB.");
+      }
+      const blob = new Blob([buffer], { type: "text/plain;charset=utf-8" });
+      const blobUrl = URL.createObjectURL(blob);
+      const url = new URL(`/export/${message.requestId}.pose`, window.location.origin).href;
+      const playback = { id: message.requestId, fps, expectedFrameCount: frameCount, ready: false, last: null, pending: null };
+      state.videoExportPlayback = playback;
+      state.poseFiles.set(url, { url: blobUrl, bytes: blob.size });
+      state.poseFileBytes += blob.size;
+      const drawn = waitForVideoExportFrame(playback, "load", 360000);
+      try {
+        const [, info] = await Promise.all([
+          loadPose({ content_url: url, fps }, { videoExportId: playback.id, correlationId: playback.id }),
+          drawn,
+        ]);
+        return info;
+      } catch (error) {
+        playback.pending?.reject(error);
+        playback.pending = null;
+        playback.invalid = true;
+        sendUnity("PausePlayback");
+        throw error;
+      } finally {
+        URL.revokeObjectURL(blobUrl);
+        state.poseFiles.delete(url);
+        state.poseFileBytes -= blob.size;
+      }
+    }
+    case "neotalk:export-play": {
+      const playback = state.videoExportPlayback;
+      const context = state.playbackContext;
+      if (!playback?.ready || playback.invalid || context?.videoExportId !== playback.id) {
+        throw new Error("A pose de exportação ainda não está pronta.");
+      }
+      const drawn = waitForVideoExportFrame(playback, "play", 10000);
+      context.finished = false;
+      sendUnity("SetPlaybackId", context.loadId);
+      sendUnity("PlayFromStart");
+      return await drawn;
+    }
+    case "neotalk:export-pause":
+      sendUnity("PausePlayback");
+      return state.videoExportPlayback?.last || {};
+    case "neotalk:export-frame": {
+      const playback = state.videoExportPlayback;
+      if (!playback?.ready || playback.invalid || !elements.canvas.width || !elements.canvas.height) {
+        throw new Error("Ainda não há um quadro disponível para captura.");
+      }
+      const frame = playback.last;
+      const bitmap = await createImageBitmap(elements.canvas);
+      return { ...frame, bitmap };
+    }
+    default: throw new Error("Comando de exportação desconhecido.");
+  }
+}
+
+async function handleVideoExportRequest(event) {
+  if (!videoExportControllerAllowed(event)) return;
+  const message = event.data;
+  if (typeof message.requestId !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(message.requestId)) return;
+  state.videoExportOrigin = state.trustedParentOrigin = event.origin;
+  const envelope = { type: "neotalk:export-result", requestId: message.requestId };
+  if (state.videoExportBusy) {
+    event.source.postMessage({ ...envelope, error: "Já existe uma operação de exportação em andamento." }, event.origin);
+    return;
+  }
+  state.videoExportBusy = true;
+  try {
+    const result = await videoExportCommand(message);
+    const transfer = [result.buffer, result.bitmap].filter(Boolean);
+    try { event.source.postMessage({ ...envelope, ...result }, event.origin, transfer); }
+    catch (error) { result.bitmap?.close(); throw error; }
+  } catch (error) {
+    event.source.postMessage({ ...envelope, error: error.message || "Falha na exportação de vídeo." }, event.origin);
+  } finally { state.videoExportBusy = false; }
+}
+
 window.addEventListener("message", (event) => {
   if (!controllerSourceAllowed(event.source) || !originAllowed(event.origin)) return;
   const message = event.data;
   if (!message || typeof message !== "object" || !String(message.type || "").startsWith("neotalk:")) return;
+  if (String(message.type).startsWith("neotalk:export-")) {
+    void handleVideoExportRequest(event);
+    return;
+  }
+  if (videoExportMode) return; // Keep regular/live commands out of export sessions.
   state.trustedParentOrigin = event.origin;
   runCommand(message).catch((error) => {
     if (error.name === "AbortError") return;
@@ -867,6 +1078,7 @@ async function bootstrap() {
     if (!configResponse.ok) throw new Error("Configuração do widget indisponível.");
     const config = await configResponse.json();
     state.allowedOrigins = Array.isArray(config.allowed_origins) ? config.allowed_origins : [];
+    state.videoExportOrigins = Array.isArray(config.export_origins) ? config.export_origins : [];
     state.eliaPlaybackSpeed = normalizeEliaPlaybackSpeed(config.elia_playback_speed);
     state.eliaPresentationFreedom = normalizeEliaPresentationFreedom(config.elia_presentation_freedom);
     state.eliaPresentationEnabled = typeof config.elia_presentation_enabled === "boolean" ? config.elia_presentation_enabled : null;
@@ -875,7 +1087,7 @@ async function bootstrap() {
 
     await initializeAvatar(state.avatar, null);
     const initialPhrase = params.get("phrase");
-    if (initialPhrase) await requestSign(initialPhrase);
+    if (!videoExportMode && initialPhrase) await requestSign(initialPhrase);
   } catch (error) {
     if (error.name === "AbortError") return;
     showError(error.message || "Não foi possível iniciar o widget.", "startup_failed");

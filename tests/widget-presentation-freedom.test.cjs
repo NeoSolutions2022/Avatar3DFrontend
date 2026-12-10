@@ -50,7 +50,7 @@ test('new command is applied only at initialization after stale-runtime guard an
  assert.match(text,/state\.eliaPresentationFreedom = normalizeEliaPresentationFreedom\(config\.elia_presentation_freedom\)/);
  assert.match(text,/presentationFreedom: state\.effectiveEliaPresentationFreedom/);
  assert.match(text,/state\.canSetEliaPresentationFreedom \? \["presentation-freedom"\]/);
- const html=fs.readFileSync(path.join(__dirname,'../frontend/widget.html'),'utf8');assert.match(html,/widget\.js\?v=20261030-presentation-controls/);
+ const html=fs.readFileSync(path.join(__dirname,'../frontend/widget.html'),'utf8');assert.match(html,/widget\.js\?v=20261210-video-export1/);
 });
 test('upper freedom limit remains independent of playback speed, and supported control works without speed override',()=>{
  const h=harness();h.state.eliaPresentationFreedom=4;h.state.eliaPlaybackSpeed=null;

@@ -184,6 +184,7 @@ def widget_config() -> JSONResponse:
     return JSONResponse(
         content={
             "allowed_origins": list(settings.widget_origins),
+            "export_origins": list(settings.export_origins),
             "avatars": ["asuna", "lia", "elia"],
             "default_avatar": "lia",
             "max_phrase_length": 500,

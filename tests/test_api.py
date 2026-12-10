@@ -160,6 +160,16 @@ class PoseApiTests(unittest.TestCase):
         self.assertEqual(config.json()["elia_playback_speed"], 1.5)
         self.assertEqual(config.headers["cache-control"], "no-store")
 
+    def test_widget_export_uses_separate_origin_allowlist(self) -> None:
+        with patch("app.main.settings", replace(
+            app_settings, widget_origins=("*",), export_origins=("https://platform.example",)
+        )):
+            config = self.client.get("/api/v1/widget/config")
+        self.assertEqual(config.status_code, 200)
+        self.assertEqual(config.json()["allowed_origins"], ["*"])
+        self.assertEqual(config.json()["export_origins"], ["https://platform.example"])
+        self.assertEqual(config.headers["cache-control"], "no-store")
+
     def test_widget_elia_freedom_override_is_numeric_independent_and_not_cached(self) -> None:
         with patch("app.main.settings", replace(app_settings, elia_playback_speed=1.5, elia_presentation_freedom=.5)):
             config = self.client.get("/api/v1/widget/config")

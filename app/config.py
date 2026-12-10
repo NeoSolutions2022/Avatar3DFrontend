@@ -68,6 +68,13 @@ class Settings:
         ).split(",")
         if value.strip()
     )
+    export_origins: tuple[str, ...] = tuple(
+        value.strip()
+        for value in os.getenv(
+            "AVATAR3D_EXPORT_ORIGINS", "https://plataforma.neotalk.app"
+        ).split(",")
+        if value.strip() not in {"", "*", "null"}
+    )
     api_key: str = os.getenv("AVATAR3D_API_KEY", "")
     max_pose_bytes: int = int(os.getenv("AVATAR3D_MAX_POSE_BYTES", "20971520"))
     max_pose_frames: int = int(os.getenv("AVATAR3D_MAX_POSE_FRAMES", "10000"))

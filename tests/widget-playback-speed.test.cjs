@@ -30,5 +30,5 @@ test('initialization applies speed after stale-runtime guard and before bundled 
  assert(init.indexOf('applyEliaPlaybackSpeed(manifest)')<init.indexOf('{ preview: true }'));
  assert.match(text,/state\.eliaPlaybackSpeed = normalizeEliaPlaybackSpeed\(config\.elia_playback_speed\)/);
  const manifest=JSON.parse(fs.readFileSync(path.join(__dirname,'../webgl/elia/manifest.json'),'utf8'));assert.deepEqual(manifest.presentationPlaybackSpeed,capable.presentationPlaybackSpeed);
- const html=fs.readFileSync(path.join(__dirname,'../frontend/widget.html'),'utf8');assert.match(html,/widget\.js\?v=20261030-presentation-controls/);
+ const html=fs.readFileSync(path.join(__dirname,'../frontend/widget.html'),'utf8');assert.match(html,/widget\.js\?v=20261210-video-export1/);
 });

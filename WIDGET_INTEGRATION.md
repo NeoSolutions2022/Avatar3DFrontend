@@ -324,3 +324,14 @@ AVATAR3D_WIDGET_ORIGINS=http://localhost:3000
 ```
 
 Se o site local roda em outra porta, essa porta faz parte da origem e tambem precisa ser configurada.
+
+## Exportação local de vídeo
+
+`/widget?avatar=elia&loop=0&export=1` cria uma sessão isolada de exportação. Ela não aceita comandos da sala ao vivo e não carrega o vídeo original. Use um iframe visível no Chrome/Edge/Brave desktop, sem origem opaca, com `allow` somente para recursos necessários. O navegador deve permanecer em primeiro plano enquanto grava.
+
+- Aguarde `neotalk:ready` com a capacidade `video-export-v1`. A origem do pai deve constar em `AVATAR3D_EXPORT_ORIGINS` **e** ser autorizada por `AVATAR3D_WIDGET_ORIGINS`. O asterisco nunca habilita exportação. Por padrão, só `https://plataforma.neotalk.app` entra na lista de exportação.
+- Envie um comando por vez, com `requestId` único de 1–80 letras ASCII, números, hífens ou sublinhados. A resposta é `neotalk:export-result` com o mesmo `requestId`; `error` representa uma falha. Valide `event.source` e `event.origin` no receptor, assim como o widget faz.
+- `neotalk:export-fetch-pose` recebe `phrase` com até 500 caracteres e devolve `buffer`, `fps`, `frameCount` e `words` do fluxo normal de poses. O download é limitado a 20 MiB, exclusivamente pelo endpoint de conteúdo de pose na própria origem, sem redirecionamentos.
+- `neotalk:export-load` recebe `buffer` (transfira o ArrayBuffer), `fps` inteiro e opcionalmente `frameCount`. Aceita uma pose por iframe, até 16 MiB e 3.600 quadros. Só responde depois do primeiro quadro confirmado pelo Unity, quando pausa a reprodução. O modo de velocidade da apresentação fica desativado para respeitar o FPS da pose preparada.
+- `neotalk:export-play` reinicia a pose e só responde quando o Unity confirma que desenhou o primeiro quadro. Comece o vídeo-fonte nesse ponto. `neotalk:export-pause` interrompe a reprodução. Remova o iframe ao cancelar ou concluir para liberar o runtime.
+- `neotalk:export-frame` devolve um `ImageBitmap` de 512 × 512 e a amostra de progresso nativo mais recente (`frame`, `frameCount`, `fps`, `finished`). Desenhe e feche cada bitmap antes de solicitar o próximo. Essa amostra não é um índice por quadro de captura: monitore a sincronização com o vídeo original no aplicativo e trate atrasos; não há comando de seek.
