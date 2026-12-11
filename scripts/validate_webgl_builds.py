@@ -19,6 +19,14 @@ def validate_webgl_builds(webgl_root: Path = Path("webgl")) -> None:
     avatars = catalog.get("avatars", [])
     if not avatars:
         raise SystemExit("catalog.json nao possui avatares")
+    avatars = [
+        variant
+        for avatar in avatars
+        for variant in (
+            [avatar, {"id": f"{avatar['id']}-export", "manifestUrl": avatar["exportManifestUrl"]}]
+            if avatar.get("exportManifestUrl") else [avatar]
+        )
+    ]
 
     for avatar in avatars:
         avatar_id = avatar.get("id", "desconhecido")

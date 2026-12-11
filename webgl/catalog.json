@@ -14,7 +14,8 @@
         {
             "id": "elia",
             "name": "ELIA",
-            "manifestUrl": "elia/manifest.json"
+            "manifestUrl": "elia/manifest.json",
+            "exportManifestUrl": "elia-export/manifest.json"
         }
     ]
 }

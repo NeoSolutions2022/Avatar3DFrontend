@@ -66,7 +66,7 @@ const widget = createServer((req, res) => {
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(parentOrigin);
-    const result = await page.evaluate(async ({ widgetOrigin, longFrames, finishLong }) => {
+    const result = await page.evaluate(async ({ widgetOrigin, longFrames, finishLong, exact }) => {
       const widget = document.querySelector("iframe");
       const ready = new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error("Sem ready do WebGL")), 120_000);
@@ -116,6 +116,28 @@ const widget = createServer((req, res) => {
         return { ...meta, width: canvas.width, height: canvas.height, bright, hash };
       };
       const parked = await readPixels();
+      if (exact) {
+        if (!capabilities.includes("video-export-exact-v1")) throw Error("Runtime não anunciou captura exata.");
+        await call("enable-exact");
+        let different = false, previous;
+        for (let frame = 0; frame < loaded.frameCount; frame++) {
+          const next = await call("exact-frame", { frame });
+          try {
+            if (next.frame !== frame || !next.bitmap?.width) throw Error("Quadro nativo incorreto: " + frame);
+            if (frame === 0 || frame === loaded.frameCount - 1) {
+              const canvas = document.createElement("canvas"); canvas.width = canvas.height = 512;
+              const ctx = canvas.getContext("2d"); ctx.drawImage(next.bitmap, 0, 0);
+              const data = ctx.getImageData(0, 0, 512, 512).data;
+              let hash = 0;
+              for (let j = 0; j < data.length; j += 4) hash = Math.imul(hash, 31) + data[j] + 3 * data[j + 1] + 7 * data[j + 2] | 0;
+              if (frame === 0) previous = hash;
+              else different = previous !== hash;
+            }
+          } finally { next.bitmap?.close(); }
+        }
+        if (!different) throw Error("O primeiro e o último quadros têm os mesmos pixels.");
+        return { capabilities, bytes, words: pose.words, detached, loaded, parked, exactFrames: loaded.frameCount, loadMs };
+      }
       const started = await call("play");
       const until = performance.now() + (finishLong ? longFrames / 24 * 1000 + 12000 : longFrames ? 2500 : 10000);
       let finished;
@@ -125,13 +147,16 @@ const widget = createServer((req, res) => {
       } while (!finished.finished && performance.now() < until);
       return { capabilities, bytes, words: pose.words, detached, loaded, parked, started, finished, loadMs };
     }, { widgetOrigin, longFrames: Number(process.env.VIDEO_EXPORT_LONG_FRAMES) || 0,
-      finishLong: process.env.VIDEO_EXPORT_ASSERT_LAST === "1" });
+      finishLong: process.env.VIDEO_EXPORT_ASSERT_LAST === "1", exact: process.env.VIDEO_EXPORT_EXACT === "1" });
     assert.ok(result.capabilities.includes("video-export-v1"));
     assert.equal(result.bytes, source.length);
     assert.equal(result.detached, 0);
     assert.deepEqual(result.words, ["APRENDER"]);
     const longFrames = Number(process.env.VIDEO_EXPORT_LONG_FRAMES) || 0;
     assert.equal(result.loaded.frameCount, longFrames || sourceFrames);
+    if (result.exactFrames !== undefined) {
+      assert.equal(result.exactFrames, longFrames || sourceFrames);
+    } else {
     assert.equal(result.started.fps, 24);
     assert.equal(result.parked.width, 512);
     assert.equal(result.parked.height, 512);
@@ -141,6 +166,7 @@ const widget = createServer((req, res) => {
       assert.equal(result.finished.frame, (longFrames || sourceFrames) - 1);
     } else assert.ok(result.finished.frame > 10);
     assert.notEqual(result.parked.hash, result.finished.hash);
+    }
     assert.deepEqual(errors, []);
     console.log(JSON.stringify(result));
     await page.close();

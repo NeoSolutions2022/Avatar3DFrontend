@@ -350,7 +350,7 @@ async function initializeAvatar(avatarId, resumePose = state.activePose) {
 
   const avatar = await readCatalogAvatar(avatarId);
   if (!avatar) throw new Error("Build do avatar não encontrado.");
-  const manifestUrl = new URL(avatar.manifestUrl, `${window.location.origin}/webgl/`);
+  const manifestUrl = new URL(videoExportMode && avatar.exportManifestUrl ? avatar.exportManifestUrl : avatar.manifestUrl, `${window.location.origin}/webgl/`);
   const manifestResponse = await fetch(manifestUrl, { cache: "no-store" });
   if (!manifestResponse.ok) throw new Error("Manifesto WebGL não encontrado.");
   const manifest = await manifestResponse.json();
@@ -377,7 +377,7 @@ async function initializeAvatar(avatarId, resumePose = state.activePose) {
       dataUrl: runtimeAssetUrl(manifest.dataUrl, runtimeBase, manifest),
       frameworkUrl: runtimeAssetUrl(manifest.frameworkUrl, runtimeBase, manifest),
       codeUrl: runtimeAssetUrl(manifest.codeUrl, runtimeBase, manifest),
-      streamingAssetsUrl: new URL("StreamingAssets", runtimeBase).href,
+      streamingAssetsUrl: new URL(manifest.streamingAssetsUrl || "StreamingAssets", runtimeBase).href,
       companyName: "NeoTalk",
       productName: `NeoTalk ${avatar.name}`,
       productVersion: "2026.12.09-elia.36",
